@@ -12,6 +12,7 @@ import Liveness.Optimisation.DSE
 import Liveness.Optimisation.Correctness
 import Liveness.Optimisation.Idempotence
 import Liveness.Optimisation.Compact
+import Liveness.Optimisation.ConstantFold
 import Liveness.Simulation.Relation
 import Liveness.Simulation.Preservation
 import Liveness.Interp

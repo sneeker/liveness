@@ -107,12 +107,65 @@ def runCase (seed : UInt64) (c : Case) : IO Bool := do
   IO.println ""
   pure (shapeOk && liveOk && semOk && cmpOk && randomOk)
 
+def foldingCases : List (String × Stmt × Stmt) :=
+  let spin := Stmt.while (.const 1) .skip
+  [ ("nested signed arithmetic",
+      .assign "x" (.mul (.add (.const 2) (.const 3)) (.sub (.const 4) (.const 7))),
+      .assign "x" (.const (-15))),
+    ("true less-than", .assign "x" (.lt (.const (-2)) (.const 0)), .assign "x" (.const 1)),
+    ("false less-than", .assign "x" (.lt (.const 4) (.const 4)), .assign "x" (.const 0)),
+    ("true equality", .assign "x" (.eq (.const (-3)) (.const (-3))), .assign "x" (.const 1)),
+    ("false equality", .assign "x" (.eq (.const 1) (.const 2)), .assign "x" (.const 0)),
+    ("partially constant expression",
+      .assign "x" (.add (.var "a") (.mul (.const 2) (.const 3))),
+      .assign "x" (.add (.var "a") (.const 6))),
+    ("folded true guard discards divergence",
+      .ite (.eq (.const 3) (.const 3)) (.assign "x" (.const 42)) spin,
+      .assign "x" (.const 42)),
+    ("zero guard discards divergence",
+      .ite (.const 0) spin (.assign "x" (.const (-7))), .assign "x" (.const (-7))),
+    ("negative guard is true",
+      .ite (.const (-2)) (.assign "x" (.const 1)) (.assign "x" (.const 0)),
+      .assign "x" (.const 1)),
+    ("folded zero loop discards divergent body", .while (.sub (.const 4) (.const 4)) spin, .skip),
+    ("folded nonzero loop preserves divergence", .while (.eq (.const 1) (.const 1)) .skip, spin),
+    ("variable conditional folds both branches",
+      .ite (.eq (.var "c") (.add (.const 0) (.const 1)))
+        (.assign "x" (.mul (.const 2) (.const 3))) (.assign "y" (.sub (.const 5) (.const 7))),
+      .ite (.eq (.var "c") (.const 1)) (.assign "x" (.const 6)) (.assign "y" (.const (-2)))),
+    ("variable loop folds its body",
+      .while (.lt (.const 0) (.var "n"))
+        (.seq (.assign "n" (.sub (.var "n") (.add (.const 1) (.const 0))))
+          (.assign "x" (.mul (.const 2) (.const 3)))),
+      .while (.lt (.const 0) (.var "n"))
+        (.seq (.assign "n" (.sub (.var "n") (.const 1))) (.assign "x" (.const 6)))) ]
+
+theorem folded_true_loop_diverges (σ : State) :
+    Diverges (foldConstants (.while (.eq (.const 1) (.const 1)) .skip), σ) := by
+  change Diverges (.while (.const 1) .skip, σ)
+  exact Diverges.of_not_terminates fun ⟨_, h⟩ =>
+    while_const_one_no_bigStep _ (BigStep.of_terminates h) rfl
+
+def runFoldingCase (seed : UInt64) (c : String × Stmt × Stmt) : IO Bool := do
+  let (name, source, expected) := c
+  let target := foldConstants source
+  let observed := source.vars ∪ target.vars
+  let (_, states) := randomStates ⟨seed⟩ observed samples
+  let shapeOk := target == expected
+  let semOk := (initial :: states).all fun σ =>
+    sameObservation observed (run fuel source σ) (run fuel target σ)
+  let ok := shapeOk && semOk
+  IO.println s!"constant folding: {name}: {if ok then "ok" else "MISMATCH"}"
+  pure ok
+
 def main (args : List String) : IO UInt32 := do
   let seed : UInt64 := match args with
     | s :: _ => s.toNat?.map (·.toUInt64) |>.getD 20260808
     | [] => 20260808
   IO.println s!"seed {seed}"
   let results ← cases.mapM (runCase seed)
+  let foldingResults ← foldingCases.mapM (runFoldingCase seed)
+  let results := results ++ foldingResults
   let failures := results.filter (· == false) |>.length
   if failures == 0 then
     IO.println s!"all {results.length} cases passed"

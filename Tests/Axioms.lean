@@ -9,6 +9,9 @@ import Liveness
 #print axioms Liveness.compact_idem
 #print axioms Liveness.optimiseCompact_idem
 #print axioms Liveness.optimiseCompact_correct
+#print axioms Liveness.eval_foldExpr
+#print axioms Liveness.foldConstants_terminates_iff
+#print axioms Liveness.foldConstants_preserves_divergence
 #print axioms Liveness.run_finished_iff
 #print axioms Liveness.diverges_iff_infiniteTrace
 #print axioms Liveness.Examples.loopCarried_correct
