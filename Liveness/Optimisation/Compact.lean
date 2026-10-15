@@ -1,4 +1,5 @@
 import Liveness.Optimisation.Correctness
+import Liveness.Optimisation.Idempotence
 
 namespace Liveness
 
@@ -9,11 +10,75 @@ def seqC : Stmt → Stmt → Stmt
   | t, .skip => t
   | t₁, t₂ => .seq t₁ t₂
 
+theorem seqC_skip_right (s : Stmt) : seqC s .skip = s := by
+  cases s <;> rfl
+
 def compact : Stmt → Stmt
   | .seq s₁ s₂ => seqC (compact s₁) (compact s₂)
   | .ite e s₁ s₂ => .ite e (compact s₁) (compact s₂)
   | .while e s => .while e (compact s)
   | s => s
+
+theorem compact_seqC (s₁ s₂ : Stmt) :
+    compact (seqC s₁ s₂) = seqC (compact s₁) (compact s₂) := by
+  cases s₁ <;> cases s₂ <;>
+    first | rfl | exact (seqC_skip_right _).symm
+
+theorem compact_idem (s : Stmt) : compact (compact s) = compact s := by
+  induction s with
+  | skip => rfl
+  | assign x e => rfl
+  | seq s₁ s₂ ih₁ ih₂ => simp only [compact, compact_seqC, ih₁, ih₂]
+  | ite e s₁ s₂ ih₁ ih₂ => simp only [compact, ih₁, ih₂]
+  | «while» e s ih => simp only [compact, ih]
+
+theorem liveIn_seqC (s₁ s₂ : Stmt) (L : VarSet) :
+    liveIn (seqC s₁ s₂) L = liveIn s₁ (liveIn s₂ L) := by
+  cases s₁ <;> cases s₂ <;> rfl
+
+theorem liveIn_compact (s : Stmt) (L : VarSet) :
+    Equiv (liveIn (compact s) L) (liveIn s L) := by
+  induction s generalizing L with
+  | skip => exact Equiv.refl _
+  | assign x e => exact Equiv.refl _
+  | seq s₁ s₂ ih₁ ih₂ =>
+    simp only [compact, liveIn_seqC, liveIn_seq]
+    exact (ih₁ _).trans (liveIn_equiv (ih₂ L))
+  | ite e s₁ s₂ ih₁ ih₂ =>
+    simp only [compact, liveIn_ite]
+    exact ((Equiv.refl _).union (ih₁ L)).union (ih₂ L)
+  | «while» e s ih =>
+    simp only [compact]
+    constructor
+    · apply liveIn_while_least
+      exact List.Subset.trans (union_mono (List.Subset.refl _) (ih _).1)
+        (liveIn_while_postfixed e s L)
+    · apply liveIn_while_least
+      exact List.Subset.trans (union_mono (List.Subset.refl _) (ih _).2)
+        (liveIn_while_postfixed e (compact s) L)
+
+theorem compact_optimise_seqC (s₁ s₂ : Stmt) (L : VarSet) :
+    compact (optimise (seqC s₁ s₂) L) =
+      seqC (compact (optimise s₁ (liveIn s₂ L))) (compact (optimise s₂ L)) := by
+  cases s₁ <;> cases s₂ <;>
+    simp only [seqC, optimise_skip, optimise_seq, liveIn_skip, compact] <;>
+    exact (seqC_skip_right _).symm
+
+theorem compact_optimise_compact (s : Stmt) (L : VarSet) :
+    compact (optimise (compact s) L) = compact (optimise s L) := by
+  induction s generalizing L with
+  | skip => rfl
+  | assign x e => rfl
+  | seq s₁ s₂ ih₁ ih₂ =>
+    simp only [compact, compact_optimise_seqC, optimise_seq, ih₁, ih₂]
+    rw [optimise_congr s₁ (liveIn_compact s₂ L)]
+  | ite e s₁ s₂ ih₁ ih₂ =>
+    simp only [compact, optimise_ite, ih₁, ih₂]
+  | «while» e s ih =>
+    simp only [compact, optimise_while, ih]
+    have h := liveIn_compact (.while e s) L
+    simp only [compact] at h
+    rw [optimise_congr s h]
 
 theorem bigStep_seq_iff (t₁ t₂ : Stmt) (σ σ'' : State) :
     BigStep (.seq t₁ t₂) σ σ'' ↔ ∃ σ', BigStep t₁ σ σ' ∧ BigStep t₂ σ' σ'' := by
@@ -141,6 +206,15 @@ theorem compact_vars_subset (s : Stmt) : (compact s).vars ⊆ s.vars := by
     exact union_mono (List.Subset.refl _) ih
 
 def optimiseCompact (s : Stmt) (L : VarSet) : Stmt := compact (optimise s L)
+
+theorem optimiseCompact_optimiseCompact (s : Stmt) {X Y : VarSet} (h : Y ⊆ X) :
+    optimiseCompact (optimiseCompact s X) Y = optimiseCompact s Y := by
+  unfold optimiseCompact
+  rw [compact_optimise_compact, optimise_optimise s h]
+
+theorem optimiseCompact_idem (s : Stmt) (L : VarSet) :
+    optimiseCompact (optimiseCompact s L) L = optimiseCompact s L :=
+  optimiseCompact_optimiseCompact s (List.Subset.refl L)
 
 theorem optimiseCompact_correct (s : Stmt) (L : VarSet) : ObsEquiv L s (optimiseCompact s L) :=
   (dse_correct s L).trans (compact_obsEquiv L (optimise s L))
